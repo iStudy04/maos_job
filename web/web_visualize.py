@@ -152,7 +152,7 @@ def make_handler(
 
 
 def load_graph(path: Path) -> dict[str, Any]:
-    with path.open("r", encoding="utf-8") as graph_file:
+    with path.open("r", encoding="utf-8-sig") as graph_file:
         return json.load(graph_file)
 
 

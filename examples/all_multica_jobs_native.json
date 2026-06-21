@@ -1,0 +1,59 @@
+{
+  "id": "all-multica-jobs-native",
+  "name": "全 Multica Native Job：企业知识库助手上线评审",
+  "input": {
+    "project": "企业内部知识库问答助手",
+    "background": "公司计划把研发规范、客服知识、销售资料和合规制度接入一个内部知识库助手，首期面向研发、客服和销售团队试点。",
+    "goal": "评估首期上线方案是否可行，并形成产品、架构和上线验收结论。",
+    "constraints": [
+      "不得把客户隐私数据或未脱敏日志直接进入模型上下文",
+      "首期必须支持权限隔离、引用来源展示和人工反馈入口",
+      "上线前需要给出可执行的灰度范围和回滚条件"
+    ],
+    "success_metrics": [
+      "试点用户满意度达到 80%",
+      "高频问题自助解决率提升 30%",
+      "回答引用来源覆盖率达到 95%"
+    ]
+  },
+  "nodes": [
+    {
+      "id": "product_strategy_job",
+      "label": "产品策略评审 Job",
+      "operation": "agent_task",
+      "agent": {
+        "backend": "multica_job",
+        "agent_id": "28b79197-c7e6-49b8-941d-7df07be8f820",
+        "poll_seconds": 30,
+        "prompt": "请只基于 A2A payload，扮演产品负责人，评估企业内部知识库问答助手首期试点方案。输出中文 JSON，字段包含：status、target_users、core_scenarios、success_metrics、product_risks、recommendation。不要创建或更新 Multica issue，直接返回最终结果。"
+      },
+      "timeout_seconds": 7200
+    },
+    {
+      "id": "architecture_job",
+      "label": "技术架构评审 Job",
+      "operation": "agent_task",
+      "deps": ["product_strategy_job"],
+      "agent": {
+        "backend": "multica_job",
+        "agent_id": "28b79197-c7e6-49b8-941d-7df07be8f820",
+        "poll_seconds": 30,
+        "prompt": "请只基于 A2A payload 和上游产品策略结果，扮演技术架构负责人，设计首期技术方案。输出中文 JSON，字段包含：status、architecture_summary、data_flow、permission_design、observability、technical_risks、recommendation。不要创建或更新 Multica issue，直接返回最终结果。"
+      },
+      "timeout_seconds": 7200
+    },
+    {
+      "id": "launch_readiness_job",
+      "label": "上线验收评审 Job",
+      "operation": "agent_task",
+      "deps": ["product_strategy_job", "architecture_job"],
+      "agent": {
+        "backend": "multica_job",
+        "agent_id": "28b79197-c7e6-49b8-941d-7df07be8f820",
+        "poll_seconds": 30,
+        "prompt": "请只基于 A2A payload、产品策略结果和技术架构结果，扮演上线验收负责人，给出首期试点上线检查结论。输出中文 JSON，字段包含：decision、reason、must_fix_before_launch、can_fix_after_launch、pilot_scope、rollback_conditions、final_recommendation。decision 只能是 go、conditional_go 或 no_go。不要创建或更新 Multica issue，直接返回最终结果。"
+      },
+      "timeout_seconds": 7200
+    }
+  ]
+}

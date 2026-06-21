@@ -6,7 +6,12 @@
 
 from __future__ import annotations
 
-from maos_runtime.a2a_constants import HERMES_BACKEND, MULTICA_BACKEND, SIMULATOR_BACKEND
+from maos_runtime.a2a_constants import (
+    HERMES_BACKEND,
+    MULTICA_BACKEND,
+    MULTICA_JOB_BACKEND,
+    SIMULATOR_BACKEND,
+)
 from maos_runtime.a2a_provider_base import AgentRuntimeProvider
 
 
@@ -15,6 +20,9 @@ _BACKEND_ALIASES = {
     "agentservice": MULTICA_BACKEND,
     "real-agent": MULTICA_BACKEND,
     "multica-daemon": MULTICA_BACKEND,
+    "multica-job": MULTICA_JOB_BACKEND,
+    "multica-native-job": MULTICA_JOB_BACKEND,
+    "native-job": MULTICA_JOB_BACKEND,
     "sim": SIMULATOR_BACKEND,
     "mock": SIMULATOR_BACKEND,
     "simulator": SIMULATOR_BACKEND,

@@ -1,0 +1,54 @@
+{
+  "id": "mixed-multica-job-simulator",
+  "name": "Mixed Multica Native Job + Simulator DAG",
+  "input": {
+    "project": "MAOS native job integration",
+    "goal": "Validate one DAG node as a Multica native job while the whole DAG remains a MAOS task."
+  },
+  "nodes": [
+    {
+      "id": "prepare_brief",
+      "label": "Prepare brief",
+      "operation": "emit",
+      "params": {
+        "project": "$input.project",
+        "goal": "$input.goal"
+      },
+      "simulate": {
+        "min_seconds": 2,
+        "max_seconds": 5
+      }
+    },
+    {
+      "id": "native_job_review",
+      "label": "Real native job review",
+      "operation": "agent_task",
+      "deps": ["prepare_brief"],
+      "agent": {
+        "backend": "multica_job",
+        "agent_id": "28b79197-c7e6-49b8-941d-7df07be8f820",
+        "poll_seconds": 30,
+        "prompt": "Use only the A2A payload. Produce a concise integration review with: objective, expected data flow, risks, and pass/fail recommendation. Return the final result directly; do not create or update Multica issues."
+      },
+      "timeout_seconds": 7200
+    },
+    {
+      "id": "final_package",
+      "label": "Simulator final package",
+      "operation": "join",
+      "deps": ["native_job_review"],
+      "params": {
+        "fields": {
+          "status": "complete",
+          "native_job_status": "$deps.native_job_review.status",
+          "native_job_id": "$deps.native_job_review.multica_job_id",
+          "review": "$deps.native_job_review.final_reply"
+        }
+      },
+      "simulate": {
+        "min_seconds": 2,
+        "max_seconds": 5
+      }
+    }
+  ]
+}

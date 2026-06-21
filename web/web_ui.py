@@ -1507,6 +1507,7 @@ INDEX_HTML = r"""<!doctype html>
           <dt>A2A Task</dt><dd>${escapeHtml(node.a2a_task_id || "-")}</dd>
           <dt>Simulator Job</dt><dd>${escapeHtml(node.simulator_job_id || "-")}</dd>
           <dt>Multica Task</dt><dd>${escapeHtml(node.agent_service_task_id || "-")}</dd>
+          <dt>Multica Job</dt><dd>${escapeHtml(node.multica_job_id || "-")}</dd>
           <dt>Hermes Job</dt><dd>${escapeHtml(node.hermes_job_id || "-")}</dd>
           <dt>Heartbeat</dt><dd>${escapeHtml(node.heartbeat_count || 0)} @ ${escapeHtml(node.last_heartbeat_at || "-")}</dd>
           <dt>Elapsed</dt><dd>${escapeHtml(elapsed)} / ${escapeHtml(planned)}</dd>
@@ -1564,6 +1565,7 @@ INDEX_HTML = r"""<!doctype html>
     function renderVisitCard(node, instance, instanceResults) {
       const result = instanceResults[instance.id] || null;
       const agentTaskId = instance.agent_service_task_id || (result || {}).agent_service_task_id || "";
+      const multicaJobId = instance.multica_job_id || (result || {}).multica_job_id || "";
       const backend = String(instance.backend || node.backend || "").toLowerCase();
       const elapsed = instance.elapsed_seconds == null ? "-" : `${Number(instance.elapsed_seconds).toFixed(2)}s`;
       const active = instance.id === node.current_instance_id ? " active" : "";
@@ -1587,6 +1589,7 @@ INDEX_HTML = r"""<!doctype html>
             Finished: ${escapeHtml(instance.finished_at || "-")}<br>
             A2A: ${escapeHtml(instance.a2a_task_id || "-")}<br>
             Multica: ${escapeHtml(agentTaskId || "-")}<br>
+            Multica Job: ${escapeHtml(multicaJobId || "-")}<br>
             Hermes: ${escapeHtml(instance.hermes_job_id || (result || {}).hermes_job_id || "-")}<br>
             ${escapeHtml(instance.summary || "-")}
           </div>
@@ -1645,6 +1648,10 @@ INDEX_HTML = r"""<!doctype html>
         renderHermesPanels(node, currentNodeResult(node));
         return;
       }
+      if (backend === "multica_job") {
+        renderMulticaJobPanels(node, currentNodeResult(node));
+        return;
+      }
       if (backend !== "multica" || !taskId) {
         inputEl.innerHTML = `<div class="trace-empty">This node runs on ${escapeHtml(backend)} and does not have injected AgentService input.</div>`;
         outputEl.innerHTML = `<div class="trace-empty">This node runs on ${escapeHtml(backend)} and does not have an AgentService final output.</div>`;
@@ -1690,9 +1697,10 @@ INDEX_HTML = r"""<!doctype html>
         ? renderInputSection("Hermes Prompt", node.hermes_prompt)
         : `<div class="trace-empty">Hermes prompt is not available yet.</div>`;
       const output = result && (result.latest_comment || result.stdout);
-      outputEl.innerHTML = output
+          outputEl.innerHTML = output
         ? renderFinalOutput({
             content: output,
+            label: "job",
             id: result.hermes_job_id || node.hermes_job_id,
             chars: String(output).length,
             approx_tokens: Math.ceil(String(output).length / 4),
@@ -1730,6 +1738,78 @@ INDEX_HTML = r"""<!doctype html>
         preview: safeStringify(event),
         chars: safeStringify(event).length,
         approx_tokens: Math.ceil(safeStringify(event).length / 4),
+      })).join("")}</div>`;
+    }
+
+    function renderMulticaJobPanels(node, result) {
+      const inputEl = document.getElementById("agentInput");
+      const outputEl = document.getElementById("agentFinalOutput");
+      const traceEl = document.getElementById("agentTrace");
+      inputEl.innerHTML = renderMulticaJobInput(node);
+      const output = result && (result.final_reply || result.result || result.latest_comment);
+      outputEl.innerHTML = output
+        ? renderFinalOutput({
+            content: output,
+            label: "job",
+            id: result.multica_job_id || node.multica_job_id,
+            created_at: result.completed_at,
+            chars: String(output).length,
+            approx_tokens: Math.ceil(String(output).length / 4),
+          })
+        : `<div class="trace-empty">Multica native job final output is not available yet.</div>`;
+      traceEl.innerHTML = renderMulticaJobTrace(node, result);
+    }
+
+    function renderMulticaJobInput(node) {
+      const input = node.agent_input_payload || {};
+      const nodeInput = input.node || {};
+      const dependencyArtifacts = input.dependency_artifacts || [];
+      const graphInput = input.graph_input || {};
+      const controlFlow = input.control_flow || {};
+      const instruction = ((nodeInput.agent || {}).prompt || node.prompt || node.description || "-");
+      return `
+        <div class="trace-meta">
+          Multica Job: ${escapeHtml(node.multica_job_id || "-")}<br>
+          Node: ${escapeHtml(node.id || "-")}<br>
+          Dependency artifacts: ${escapeHtml(dependencyArtifacts.length || 0)}<br>
+          Graph input keys: ${escapeHtml(Object.keys(graphInput).join(", ") || "-")}
+        </div>
+        ${renderInputSection("Node Instruction", instruction)}
+        ${renderInputSection("Graph Input", safeStringify(graphInput))}
+        ${renderInputSection("Dependency Artifacts", safeStringify(dependencyArtifacts))}
+        ${renderInputSection("Control Flow", safeStringify(controlFlow))}
+      `;
+    }
+
+    function renderMulticaJobTrace(node, result) {
+      const messages = (result && Array.isArray(result.messages)) ? result.messages : [];
+      const header = `
+        <div class="trace-summary">
+          <div class="trace-card"><strong>${escapeHtml(node.agent_status || node.status || "-")}</strong><span>Job status</span></div>
+          <div class="trace-card"><strong>${escapeHtml(messages.length)}</strong><span>Messages</span></div>
+          <div class="trace-card"><strong>${escapeHtml(node.heartbeat_count || 0)}</strong><span>Polls</span></div>
+          <div class="trace-card"><strong>${escapeHtml(node.elapsed_seconds || 0)}s</strong><span>Elapsed</span></div>
+        </div>
+        <div class="trace-meta">
+          Multica Job: ${escapeHtml(node.multica_job_id || (result || {}).multica_job_id || "-")}<br>
+          Created: ${escapeHtml(formatDateTime((result || {}).created_at))}<br>
+          Started: ${escapeHtml(formatDateTime((result || {}).started_at))}<br>
+          Completed: ${escapeHtml(formatDateTime((result || {}).completed_at))}
+        </div>
+      `;
+      if (!messages.length) {
+        return `${header}<div class="trace-empty">No Multica native job messages are available yet.</div>`;
+      }
+      return `${header}<div class="trace-list">${messages.map(message => renderTraceStep({
+        kind: "agent_text",
+        title: message.role || message.type || "Native job message",
+        description: "Message returned by Multica Job API execution.",
+        start_seq: message.sequence || message.seq,
+        end_seq: message.sequence || message.seq,
+        created_at: message.created_at,
+        preview: message.text || message.content || safeStringify(message),
+        chars: String(message.text || message.content || "").length,
+        approx_tokens: Math.ceil(String(message.text || message.content || "").length / 4),
       })).join("")}</div>`;
     }
 
@@ -1867,7 +1947,7 @@ INDEX_HTML = r"""<!doctype html>
         return `<div class="trace-empty">No final Agent output comment has been recorded yet.</div>`;
       }
       const meta = [
-        finalOutput.id ? `comment ${finalOutput.id}` : "",
+        finalOutput.id ? `${finalOutput.label || "comment"} ${finalOutput.id}` : "",
         finalOutput.created_at ? formatDateTime(finalOutput.created_at) : "",
         `${finalOutput.chars || 0} chars`,
         `~${finalOutput.approx_tokens || 0} tokens`,

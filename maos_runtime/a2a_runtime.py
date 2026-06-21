@@ -17,6 +17,9 @@ from maos_runtime.a2a_constants import (
     MULTICA_BACKEND,
     MULTICA_COMPLETED_STATUSES,
     MULTICA_FAILED_STATUSES,
+    MULTICA_JOB_BACKEND,
+    MULTICA_JOB_COMPLETED_STATUSES,
+    MULTICA_JOB_FAILED_STATUSES,
     PROVIDED_CONTEXT_ONLY,
     SIMULATOR_BACKEND,
 )
@@ -43,6 +46,10 @@ from maos_runtime.runtime_config import (
     agent_result_recent_comments as _agent_result_recent_comments,
     agent_result_text_limit as _agent_result_text_limit,
     agent_service_api_base as _agent_service_api_base,
+    multica_job_api_base as _multica_job_api_base,
+    multica_job_token as _multica_job_token,
+    multica_job_workspace_id as _multica_job_workspace_id,
+    multica_job_workspace_slug as _multica_job_workspace_slug,
     sandbox_api_base as _sandbox_api_base,
     simulator_api_base as _simulator_api_base,
 )
@@ -54,6 +61,8 @@ _HERMES_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
 )
 _HERMES_JOBS: dict[str, dict[str, Any]] = {}
 _HERMES_JOBS_LOCK = threading.Lock()
+_MULTICA_JOB_BY_IDEMPOTENCY: dict[str, dict[str, Any]] = {}
+_MULTICA_JOB_LOCK = threading.Lock()
 
 
 class SimulatorProvider(AgentRuntimeProvider):
@@ -89,6 +98,21 @@ class MulticaProvider(AgentRuntimeProvider):
 
     def poll(self, task_id: str, request: dict[str, Any]) -> dict[str, Any]:
         return _poll_multica_task(task_id)
+
+
+class MulticaJobProvider(AgentRuntimeProvider):
+    """Multica Native Job provider：每个 DAG 节点对应一个 native job。"""
+
+    backend = MULTICA_JOB_BACKEND
+
+    def agent_card(self, node: dict[str, Any]) -> dict[str, Any]:
+        return _multica_job_agent_card(node)
+
+    def send(self, request: dict[str, Any]) -> dict[str, Any]:
+        return _send_multica_job_message(request)
+
+    def poll(self, task_id: str, request: dict[str, Any]) -> dict[str, Any]:
+        return _poll_multica_job_task(task_id)
 
 
 class HermesOneshotProvider(AgentRuntimeProvider):
@@ -127,6 +151,7 @@ def registered_agent_backends() -> list[str]:
 def _register_default_providers() -> None:
     register_agent_provider(SimulatorProvider(), replace=True)
     register_agent_provider(MulticaProvider(), replace=True)
+    register_agent_provider(MulticaJobProvider(), replace=True)
     register_agent_provider(HermesOneshotProvider(), replace=True)
 
 
@@ -442,6 +467,111 @@ def _send_multica_message(request: dict[str, Any]) -> dict[str, Any]:
                 "comments": "GET /tasks/{task_id}/comments",
                 "runs": "GET /tasks/{task_id}/runs",
                 "runMessages": "GET /runs/{run_id}/messages",
+            },
+        },
+    }
+    _store_task(task)
+    return {"task": copy.deepcopy(task)}
+
+
+def _send_multica_job_message(request: dict[str, Any]) -> dict[str, Any]:
+    message = request["message"]
+    request_metadata = request.get("metadata", {})
+    payload = _first_data_part(message)
+    node = payload["node"]
+    agent = _node_agent_config(node)
+    agent_id = agent.get("agent_id") or node.get("agent_id")
+    if not agent_id:
+        raise RuntimeError(
+            f"Multica native job node {node['id']} requires agent.agent_id or node.agent_id"
+        )
+
+    idempotency_key = _request_idempotency_key(request)
+    task_id = _stable_runtime_id("a2a-task", node["id"], idempotency_key)
+    context_id = message.get("contextId") or f"context-{uuid.uuid4()}"
+    workflow_id = request_metadata["workflow_id"]
+    dependency_results = _dependency_results_from_artifacts(
+        payload.get("dependency_artifacts", [])
+    )
+    graph_input = payload.get("graph_input", {})
+    prompt = _multica_job_prompt(
+        node,
+        dependency_results,
+        graph_input,
+        workflow_id,
+        task_id,
+        context_id,
+    )
+    create_payload: dict[str, Any] = {
+        "agent_id": str(agent_id),
+        "prompt": prompt,
+    }
+    project_id = agent.get("project_id") or node.get("project_id")
+    if project_id:
+        create_payload["project_id"] = str(project_id)
+    attachment_ids = agent.get("attachment_ids") or node.get("attachment_ids")
+    if attachment_ids:
+        create_payload["attachment_ids"] = [str(item) for item in attachment_ids]
+
+    multica_job = _find_multica_job_by_idempotency_key(idempotency_key)
+    if multica_job is None:
+        multica_job = _request_multica_job_api("POST", "/api/jobs", create_payload)
+        if idempotency_key:
+            with _MULTICA_JOB_LOCK:
+                _MULTICA_JOB_BY_IDEMPOTENCY[idempotency_key] = copy.deepcopy(multica_job)
+    multica_job_id = _job_identifier(multica_job)
+    if not multica_job_id:
+        raise RuntimeError(f"Multica Job response did not contain a job_id: {multica_job!r}")
+
+    now = _timestamp()
+    poll_seconds = float(agent.get("poll_seconds", node.get("poll_seconds", _agent_poll_seconds())))
+    task = {
+        "id": task_id,
+        "contextId": context_id,
+        "status": {
+            "state": "TASK_STATE_WORKING",
+            "message": _agent_message(
+                task_id,
+                context_id,
+                {
+                    "status": "accepted",
+                    "node_id": node["id"],
+                    "multica_job_id": multica_job_id,
+                    "agent_status": multica_job.get("status"),
+                },
+            ),
+            "timestamp": now,
+        },
+        "artifacts": [],
+        "history": [message],
+        "metadata": {
+            "agentCard": get_agent_card(node),
+            "backend": MULTICA_JOB_BACKEND,
+            "idempotencyKey": idempotency_key,
+            "completionMode": "polling",
+            "nodeId": node["id"],
+            "workflow_id": workflow_id,
+            "operation": node.get("operation", "agent_task"),
+            "referenceTaskIds": message.get("referenceTaskIds", []),
+            "multicaJobId": multica_job_id,
+            "multicaJobApiBase": _multica_job_api_base(),
+            "agentId": str(agent_id),
+            "agentName": agent.get("agent_name") or node.get("agent_name"),
+            "contextPolicy": _multica_context_policy(node),
+            "runtimeProfile": "native_job",
+            "executionMode": "multica_native_job",
+            "agentStatus": multica_job.get("status"),
+            "pollSeconds": poll_seconds,
+            "plannedDurationSeconds": None,
+            "startedAt": time.time(),
+            "lastHeartbeatAt": now,
+            "heartbeatCount": 0,
+            "callbackMode": "temporal-durable-polling-multica-native-job",
+            "transport": {
+                "multicaJobApiBase": _multica_job_api_base(),
+                "createJob": "POST /api/jobs",
+                "getExecution": "GET /api/jobs/{job_id}/execution",
+                "cancelJob": "POST /api/jobs/{job_id}/cancel",
             },
         },
     }
@@ -775,6 +905,135 @@ def _poll_multica_task(task_id: str) -> dict[str, Any]:
     return {"done": False, "task": current_task, "event": None}
 
 
+def _poll_multica_job_task(task_id: str) -> dict[str, Any]:
+    with _TASKS_LOCK:
+        record = _TASKS[task_id]
+        task = record["task"]
+        metadata = task["metadata"]
+    job_id = metadata["multicaJobId"]
+    execution = _request_multica_job_api("GET", f"/api/jobs/{job_id}/execution")
+    status = str(execution.get("status") or "").lower()
+    now = _timestamp()
+    elapsed = round(time.time() - float(metadata.get("startedAt", time.time())), 2)
+
+    with _TASKS_LOCK:
+        metadata["heartbeatCount"] += 1
+        metadata["elapsedSeconds"] = elapsed
+        metadata["lastHeartbeatAt"] = now
+        metadata["agentStatus"] = status or execution.get("status")
+        task["status"]["timestamp"] = now
+        task["status"]["message"] = _agent_message(
+            task_id,
+            task["contextId"],
+            {
+                "status": "working",
+                "node_id": metadata["nodeId"],
+                "multica_job_id": job_id,
+                "agent_status": status,
+                "elapsed_seconds": elapsed,
+            },
+        )
+
+    if status in MULTICA_JOB_COMPLETED_STATUSES:
+        return _complete_multica_job_task(task_id, execution, elapsed)
+    if status in MULTICA_JOB_FAILED_STATUSES:
+        return _fail_multica_job_task(task_id, execution, elapsed)
+
+    with _TASKS_LOCK:
+        current_task = copy.deepcopy(_TASKS[task_id]["task"])
+    return {"done": False, "task": current_task, "event": None}
+
+
+def _complete_multica_job_task(
+    task_id: str,
+    execution: dict[str, Any],
+    elapsed: float,
+) -> dict[str, Any]:
+    with _TASKS_LOCK:
+        record = _TASKS[task_id]
+        task = record["task"]
+        metadata = task["metadata"]
+        metadata["elapsedSeconds"] = elapsed
+        metadata["finishedAt"] = execution.get("completed_at") or _timestamp()
+        metadata["agentStatus"] = execution.get("status")
+        if not record["result_artifact_created"]:
+            result = _multica_job_result(metadata, execution, elapsed)
+            task["artifacts"] = [_artifact_from_result(result, metadata)]
+            record["result_artifact_created"] = True
+        task["status"] = {
+            "state": "TASK_STATE_COMPLETED",
+            "message": _agent_message(
+                task_id,
+                task["contextId"],
+                {
+                    "status": "completed",
+                    "node_id": metadata["nodeId"],
+                    "multica_job_id": metadata["multicaJobId"],
+                    "agent_status": execution.get("status"),
+                },
+            ),
+            "timestamp": _timestamp(),
+        }
+        completed_task = copy.deepcopy(task)
+    _store_idempotent_task(completed_task)
+    event = _event_from_a2a_task(
+        {
+            "workflow_id": _metadata_string(metadata, "workflow_id"),
+            "node_id": metadata["nodeId"],
+            "a2a_task_id": task_id,
+            "status": "completed",
+        },
+        completed_task,
+    )
+    return {"done": True, "task": completed_task, "event": event}
+
+
+def _fail_multica_job_task(
+    task_id: str,
+    execution: dict[str, Any],
+    elapsed: float,
+) -> dict[str, Any]:
+    error = (
+        execution.get("error")
+        or execution.get("failure_reason")
+        or f"Multica job ended with status {execution.get('status')}"
+    )
+    with _TASKS_LOCK:
+        task = _TASKS[task_id]["task"]
+        metadata = task["metadata"]
+        metadata["elapsedSeconds"] = elapsed
+        metadata["finishedAt"] = execution.get("completed_at") or _timestamp()
+        metadata["error"] = str(error)
+        metadata["agentStatus"] = execution.get("status")
+        task["status"] = {
+            "state": "TASK_STATE_FAILED",
+            "message": _agent_message(
+                task_id,
+                task["contextId"],
+                {
+                    "status": "failed",
+                    "node_id": metadata["nodeId"],
+                    "multica_job_id": metadata["multicaJobId"],
+                    "error": str(error),
+                },
+            ),
+            "timestamp": _timestamp(),
+        }
+        failed_task = copy.deepcopy(task)
+    _store_idempotent_task(failed_task)
+    event = _event_from_a2a_task(
+        {
+            "workflow_id": _metadata_string(metadata, "workflow_id"),
+            "node_id": metadata["nodeId"],
+            "a2a_task_id": task_id,
+            "status": "failed",
+            "error": str(error),
+        },
+        failed_task,
+    )
+    return {"done": True, "task": failed_task, "event": event}
+
+
 def _complete_multica_task(
     task_id: str,
     multica_task: dict[str, Any],
@@ -910,6 +1169,46 @@ def _multica_result(
     }
 
 
+def _multica_job_result(
+    metadata: dict[str, Any],
+    execution: dict[str, Any],
+    elapsed: float,
+) -> dict[str, Any]:
+    output_raw = execution.get("final_reply")
+    if output_raw is None:
+        output_raw = execution.get("result")
+    output = _truncate_text(None if output_raw is None else str(output_raw), _agent_result_text_limit())
+    structured_output = _extract_structured_agent_output(None if output_raw is None else str(output_raw))
+    payload = {
+        "status": execution.get("status"),
+        "agent_backend": MULTICA_JOB_BACKEND,
+        "agent_id": metadata.get("agentId"),
+        "agent_name": metadata.get("agentName"),
+        "context_policy": metadata.get("contextPolicy"),
+        "runtime_profile": metadata.get("runtimeProfile"),
+        "execution_mode": metadata.get("executionMode"),
+        "multica_job_id": metadata["multicaJobId"],
+        "latest_comment": output,
+        "final_reply": output,
+        "result": output,
+        "messages": _compact_messages(execution),
+        "created_at": execution.get("created_at"),
+        "started_at": execution.get("started_at"),
+        "completed_at": execution.get("completed_at"),
+    }
+    if structured_output:
+        payload["structured_output"] = structured_output
+        for key, value in structured_output.items():
+            if key not in payload:
+                payload[key] = value
+    return {
+        "node": metadata["nodeId"],
+        "operation": metadata["operation"],
+        "duration_seconds": elapsed,
+        "payload": payload,
+    }
+
+
 def _hermes_result(
     metadata: dict[str, Any],
     job: dict[str, Any],
@@ -1016,6 +1315,7 @@ def _artifact_from_result(
             "backend": metadata.get("backend", SIMULATOR_BACKEND),
             "simulatorJobId": metadata.get("simulatorJobId"),
             "agentServiceTaskId": metadata.get("agentServiceTaskId"),
+            "multicaJobId": metadata.get("multicaJobId"),
             "hermesJobId": metadata.get("hermesJobId"),
             "contextPolicy": metadata.get("contextPolicy"),
             "runtimeProfile": metadata.get("runtimeProfile"),
@@ -1141,6 +1441,40 @@ def _multica_agent_card(node: dict[str, Any]) -> dict[str, Any]:
             }
         ],
         "protocolVersions": ["1.0-adapter"],
+    }
+
+
+def _multica_job_agent_card(node: dict[str, Any]) -> dict[str, Any]:
+    agent = _node_agent_config(node)
+    agent_name = agent.get("agent_name") or agent.get("agent_id") or "multica-native-job-agent"
+    return {
+        "name": str(agent_name),
+        "description": f"Multica native Job API agent for control-flow node {node['id']}",
+        "supportedInterfaces": [
+            {
+                "transport": "HTTP+MulticaJobAPI",
+                "url": _multica_job_api_base(),
+            }
+        ],
+        "provider": {"organization": "Multica"},
+        "version": "0.1.0-native-job",
+        "capabilities": {
+            "streaming": True,
+            "pushNotifications": False,
+            "extendedAgentCard": False,
+        },
+        "defaultInputModes": ["text/markdown", "application/json"],
+        "defaultOutputModes": ["text/markdown", "application/json"],
+        "skills": [
+            {
+                "id": str(agent.get("agent_id") or node.get("operation", "agent_task")),
+                "name": str(agent_name),
+                "description": "Executes a Multica native job and returns the job final reply as the node result",
+                "inputModes": ["text/markdown", "application/json"],
+                "outputModes": ["text/markdown", "application/json"],
+            }
+        ],
+        "protocolVersions": ["1.0-native-job-adapter"],
     }
 
 
@@ -1317,6 +1651,46 @@ def _multica_description(
         "## A2A Context Payload\n\n"
         "```json\n"
         f"{_safe_json(context, _multica_description_limit(node))}\n"
+        "```\n"
+    )
+
+
+def _multica_job_prompt(
+    node: dict[str, Any],
+    dependency_results: dict[str, dict[str, Any]],
+    graph_input: dict[str, Any],
+    workflow_id: str,
+    a2a_task_id: str,
+    context_id: str,
+) -> str:
+    agent = _node_agent_config(node)
+    instruction = (
+        agent.get("prompt")
+        or node.get("prompt")
+        or node.get("description")
+        or "Execute this control-flow node and return the final result."
+    )
+    context = {
+        "workflow_id": workflow_id,
+        "node_id": node["id"],
+        "a2a_task_id": a2a_task_id,
+        "context_id": context_id,
+        "node": _node_context_payload(node),
+        "graph_input": graph_input,
+        "dependency_results": dependency_results,
+    }
+    return (
+        "# MAOS DAG Node Native Job\n\n"
+        "You are executing one node in a MAOS DAG as a Multica native job. "
+        "The whole DAG is tracked by MAOS/Temporal; this job is only the current node.\n\n"
+        "Do not call Multica issue commands. Do not create or update issues. "
+        "Do not add issue comments or change issue status. Return the node result directly "
+        "as your final assistant output; MAOS will read it from the Job API final reply.\n\n"
+        "## Node Instruction\n\n"
+        f"{instruction}\n\n"
+        "## A2A Context Payload\n\n"
+        "```json\n"
+        f"{_safe_json(context, _multica_job_prompt_limit(node))}\n"
         "```\n"
     )
 
@@ -1516,6 +1890,14 @@ def _find_multica_task_by_idempotency_key(idempotency_key: str | None) -> dict[s
         if isinstance(metadata, dict) and metadata.get("idempotency_key") == idempotency_key:
             return task
     return None
+
+
+def _find_multica_job_by_idempotency_key(idempotency_key: str | None) -> dict[str, Any] | None:
+    if not idempotency_key:
+        return None
+    with _MULTICA_JOB_LOCK:
+        job = _MULTICA_JOB_BY_IDEMPOTENCY.get(idempotency_key)
+    return copy.deepcopy(job) if job else None
 
 
 def _records_from_response(response: dict[str, Any] | list[Any] | None) -> list[dict[str, Any]]:
@@ -1811,6 +2193,14 @@ def _multica_description_limit(node: dict[str, Any]) -> int:
     return int(value)
 
 
+def _multica_job_prompt_limit(node: dict[str, Any]) -> int:
+    agent = _node_agent_config(node)
+    value = agent.get("prompt_payload_limit", node.get("prompt_payload_limit"))
+    if value is None:
+        value = os.environ.get("MULTICA_JOB_PROMPT_PAYLOAD_LIMIT", "60000")
+    return int(value)
+
+
 def _safe_json(value: Any, limit: int = 8000) -> str:
     encoded = json.dumps(value, ensure_ascii=False, sort_keys=True)
     if len(encoded) <= limit:
@@ -1823,6 +2213,48 @@ def _task_identifier(task: dict[str, Any] | None) -> str | None:
         return None
     value = task.get("id") or task.get("task_id") or task.get("issue_id")
     return None if value is None else str(value)
+
+
+def _job_identifier(job: dict[str, Any] | None) -> str | None:
+    if not isinstance(job, dict):
+        return None
+    value = job.get("job_id") or job.get("id") or job.get("task_id")
+    return None if value is None else str(value)
+
+
+def _request_multica_job_api(
+    method: str,
+    path: str,
+    payload: dict[str, Any] | None = None,
+    params: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    return _request_json(
+        _multica_job_api_base(),
+        method,
+        path,
+        payload,
+        params,
+        headers=_multica_job_headers(),
+    )
+
+
+def _multica_job_headers() -> dict[str, str]:
+    token = _multica_job_token()
+    if not token:
+        raise RuntimeError("MULTICA_JOB_TOKEN is required for backend=multica_job")
+    authorization = token if token.lower().startswith("bearer ") else f"Bearer {token}"
+    headers = {"Authorization": authorization}
+    workspace_id = _multica_job_workspace_id()
+    workspace_slug = _multica_job_workspace_slug()
+    if workspace_id:
+        headers["X-Workspace-ID"] = workspace_id
+    elif workspace_slug:
+        headers["X-Workspace-Slug"] = workspace_slug
+    else:
+        raise RuntimeError(
+            "MULTICA_JOB_WORKSPACE_ID or MULTICA_JOB_WORKSPACE_SLUG is required for backend=multica_job"
+        )
+    return headers
 
 
 def _latest_run_messages(task_id: str | None, runs: dict[str, Any] | None) -> dict[str, Any] | None:
@@ -2027,6 +2459,9 @@ def _compact_messages(messages_response: dict[str, Any] | None) -> list[dict[str
                 "id": record.get("id") or record.get("message_id"),
                 "sequence": record.get("sequence") or record.get("seq") or record.get("sequence_number"),
                 "role": record.get("role") or record.get("author") or record.get("type"),
+                "type": record.get("type"),
+                "tool": record.get("tool"),
+                "created_at": record.get("created_at"),
                 "text": _truncate_text(_text_from_record(record), _agent_message_text_limit()),
             }
         )

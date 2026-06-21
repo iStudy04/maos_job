@@ -19,6 +19,7 @@ def request_json(
     path: str,
     payload: dict[str, Any] | None = None,
     params: dict[str, str] | None = None,
+    headers: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     body = None if payload is None else json.dumps(payload).encode("utf-8")
     url = f"{base_url.rstrip('/')}{path}"
@@ -28,7 +29,7 @@ def request_json(
         url,
         data=body,
         method=method,
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", **(headers or {})},
     )
     try:
         with urlopen(request, timeout=http_timeout_seconds(base_url)) as response:

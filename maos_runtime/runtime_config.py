@@ -19,6 +19,22 @@ def agent_service_api_base() -> str:
     return os.environ.get("AGENT_SERVICE_API_BASE", "http://127.0.0.1:8091")
 
 
+def multica_job_api_base() -> str:
+    return os.environ.get("MULTICA_JOB_API_BASE", "http://localhost:8080")
+
+
+def multica_job_token() -> str:
+    return os.environ.get("MULTICA_JOB_TOKEN", "")
+
+
+def multica_job_workspace_id() -> str:
+    return os.environ.get("MULTICA_JOB_WORKSPACE_ID", "")
+
+
+def multica_job_workspace_slug() -> str:
+    return os.environ.get("MULTICA_JOB_WORKSPACE_SLUG", "")
+
+
 def agent_poll_seconds() -> float:
     return float(os.environ.get("AGENT_SERVICE_POLL_SECONDS", "30"))
 
@@ -41,6 +57,8 @@ def agent_fetch_run_messages() -> bool:
 
 
 def http_timeout_seconds(base_url: str) -> float:
+    if base_url.rstrip("/") == multica_job_api_base().rstrip("/"):
+        return float(os.environ.get("MULTICA_JOB_HTTP_TIMEOUT_SECONDS", "75"))
     if base_url.rstrip("/") == agent_service_api_base().rstrip("/"):
         return float(os.environ.get("AGENT_SERVICE_HTTP_TIMEOUT_SECONDS", "75"))
     return float(os.environ.get("SIMULATOR_HTTP_TIMEOUT_SECONDS", "15"))

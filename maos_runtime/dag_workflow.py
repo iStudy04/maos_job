@@ -321,6 +321,7 @@ class JsonDagWorkflow:
                 "last_heartbeat_at": None,
                 "simulator_job_id": None,
                 "agent_service_task_id": None,
+                "multica_job_id": None,
                 "hermes_job_id": None,
                 "hermes_prompt": None,
                 "agent_status": None,
@@ -328,6 +329,7 @@ class JsonDagWorkflow:
                 "completion_mode": None,
                 "a2a_task_id": None,
                 "a2a_state": None,
+                "agent_input_payload": None,
                 "agent_name": None,
                 "summary": "",
                 "visits": 0,
@@ -478,11 +480,13 @@ class JsonDagWorkflow:
             )
             a2a_task = send_response["task"]
             a2a_metadata = a2a_task.get("metadata", {})
+            node_state["agent_input_payload"] = _agent_input_payload(a2a_task)
             node_state["a2a_task_id"] = a2a_task["id"]
             node_state["backend"] = a2a_metadata.get("backend")
             node_state["completion_mode"] = a2a_metadata.get("completionMode")
             node_state["simulator_job_id"] = a2a_metadata.get("simulatorJobId")
             node_state["agent_service_task_id"] = a2a_metadata.get("agentServiceTaskId")
+            node_state["multica_job_id"] = a2a_metadata.get("multicaJobId")
             node_state["hermes_job_id"] = a2a_metadata.get("hermesJobId")
             node_state["hermes_prompt"] = a2a_metadata.get("hermesPrompt")
             node_state["agent_status"] = a2a_metadata.get("agentStatus")
@@ -504,7 +508,9 @@ class JsonDagWorkflow:
                     "completion_mode": node_state["completion_mode"],
                     "agent_name": node_state["agent_name"],
                     "a2a_task_id": node_state["a2a_task_id"],
+                    "agent_input_payload": node_state["agent_input_payload"],
                     "agent_service_task_id": node_state["agent_service_task_id"],
+                    "multica_job_id": node_state["multica_job_id"],
                     "simulator_job_id": node_state["simulator_job_id"],
                     "hermes_job_id": node_state["hermes_job_id"],
                     "summary": node_state["summary"],
@@ -567,6 +573,10 @@ class JsonDagWorkflow:
                 "agent_service_task_id": (
                     result_payload.get("agent_service_task_id")
                     or node_state.get("agent_service_task_id")
+                ),
+                "multica_job_id": (
+                    result_payload.get("multica_job_id")
+                    or node_state.get("multica_job_id")
                 ),
                 "simulator_job_id": node_state.get("simulator_job_id"),
                 "hermes_job_id": (
@@ -661,6 +671,7 @@ class JsonDagWorkflow:
                     "agent_backend": node_state.get("backend"),
                     "agent_name": node_state.get("agent_name"),
                     "agent_service_task_id": node_state.get("agent_service_task_id"),
+                    "multica_job_id": node_state.get("multica_job_id"),
                     "a2a_task_id": node_state.get("a2a_task_id"),
                 },
             },
@@ -1043,11 +1054,22 @@ def _node_backend_for_display(node: dict[str, Any]) -> str:
     normalized = str(backend).lower().replace("_", "-")
     if normalized in {"agent-service", "agentservice", "real-agent", "multica-daemon"}:
         return "multica"
+    if normalized in {"multica-job", "multica-native-job", "native-job"}:
+        return "multica_job"
     if normalized in {"sim", "mock", "simulator"}:
         return "simulator"
     if normalized in {"hermes", "hermes-oneshot", "direct-hermes", "hermes-direct"}:
         return "hermes"
     return normalized
+
+
+def _agent_input_payload(a2a_task: dict[str, Any]) -> dict[str, Any] | None:
+    for message in a2a_task.get("history", []):
+        for part in message.get("parts", []):
+            data = part.get("data")
+            if isinstance(data, dict):
+                return data
+    return None
 
 
 def _node_max_visits(node: dict[str, Any]) -> int:
