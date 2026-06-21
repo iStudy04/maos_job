@@ -26,7 +26,7 @@ API_RESULT_LIST_LIMIT = 3
 DEFAULT_TEMPORAL_HOST = "127.0.0.1"
 DEFAULT_TEMPORAL_PORT = 7233
 DEFAULT_TEMPORAL_UI_PORT = 8233
-DEFAULT_TEMPORAL_DB_FILE = Path("D:/dev/MAOS/temporal-data/temporal.db")
+DEFAULT_TEMPORAL_DB_FILE = Path("temporal-data/temporal.db")
 
 
 class TemporalTaskService:

@@ -120,7 +120,7 @@ def main() -> None:
         '  "temporal": {\n'
         '    "mode": "embedded-persistent-dev",\n'
         '    "target": "127.0.0.1:7233",\n'
-        '    "db_file": "D:\\\\dev\\\\MAOS\\\\temporal-data\\\\temporal.db",\n'
+        '    "db_file": "temporal-data/temporal.db",\n'
         '    "ui_port": 8233\n'
         '  },\n'
         '  "tasks": []\n'
@@ -180,7 +180,7 @@ def main() -> None:
         [
             ["Temporal Server", "127.0.0.1:7233"],
             ["Temporal UI", "http://127.0.0.1:8233"],
-            ["持久 DB 文件", r"D:\dev\MAOS\temporal-data\temporal.db"],
+            ["持久 DB 文件", r"temporal-data/temporal.db"],
             ["Task Queue", "json-dag-batch-visualization-task-queue"],
             ["启动 workflow", "client.start_workflow(JsonDagWorkflow.run, graph, id=task_id, task_queue=...)"],
             ["列出任务", "client.list_workflows('WorkflowType = \"JsonDagWorkflow\"')"],
@@ -290,7 +290,7 @@ def main() -> None:
             ["Simulator API", "http://127.0.0.1:8767"],
             ["Temporal Server", "127.0.0.1:7233"],
             ["Temporal UI", "http://127.0.0.1:8233"],
-            ["Temporal DB", r"D:\dev\MAOS\temporal-data\temporal.db"],
+            ["Temporal DB", r"temporal-data/temporal.db"],
             ["自动刷新", "Web UI 每 30 秒刷新一次，也支持 Refresh Now。"],
             ["默认节点执行时间", "5 到 120 秒，可通过 simulate 覆盖。"],
         ],

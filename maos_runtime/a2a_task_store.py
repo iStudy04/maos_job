@@ -108,7 +108,7 @@ def _write_invocations_unlocked(registry: dict[str, Any]) -> None:
 def _invocation_registry_file() -> str:
     return os.environ.get(
         "A2A_INVOCATION_REGISTRY_FILE",
-        "D:/dev/MAOS/temporal-data/a2a-invocations.json",
+        "temporal-data/a2a-invocations.json",
     )
 
 

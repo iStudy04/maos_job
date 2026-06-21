@@ -64,7 +64,7 @@ Sandbox API + Web UI: http://127.0.0.1:8765
 Simulator API:        http://127.0.0.1:8767
 Temporal Server:      127.0.0.1:7233
 Temporal UI:          http://127.0.0.1:8233
-Temporal DB file:     D:\dev\MAOS\temporal-data\temporal.db
+Temporal DB file:     temporal-data/temporal.db
 ```
 
 The sandbox can also connect to the already running Multica Agent Service
@@ -89,7 +89,7 @@ $env:AGENT_SERVICE_API_BASE = "http://127.0.0.1:8091"
 ```
 
 By default the sandbox starts an embedded Temporal dev server with a persistent
-SQLite database file at `D:\dev\MAOS\temporal-data\temporal.db`. Completed
+SQLite database file at `temporal-data/temporal.db`. Completed
 workflow history and state are available after restarting the sandbox service.
 
 The Web UI is only a client of the sandbox API. From the browser you can:
@@ -109,7 +109,7 @@ To use a different local persistent Temporal DB:
 
 ```powershell
 .\.venv\Scripts\python.exe sandbox_service.py `
-  --temporal-db-file D:\dev\MAOS\temporal-data\another-temporal.db
+  --temporal-db-file temporal-data/another-temporal.db
 ```
 
 To connect to an already running Temporal server instead of starting the

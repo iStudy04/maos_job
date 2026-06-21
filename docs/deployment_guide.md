@@ -58,8 +58,8 @@ Temporal Server + Worker
 | Agent Service | `8091` |
 | Temporal gRPC | `7233` |
 | Temporal UI | `8233` |
-| Temporal DB | `D:\dev\MAOS\temporal-data\temporal.db` |
-| A2A 幂等注册表 | `D:\dev\MAOS\temporal-data\a2a-invocations.json` |
+| Temporal DB | `temporal-data/temporal.db` |
+| A2A 幂等注册表 | `temporal-data/a2a-invocations.json` |
 
 生产或长期运行时，建议把 `temporal-data` 放在单独的数据盘，并定期备份 `temporal.db` 和 `a2a-invocations.json`。
 
@@ -71,7 +71,7 @@ Temporal Server + Worker
 - `.env`
 - `__pycache__/`
 - `*.log`
-- `D:\dev\MAOS\temporal-data\`
+- `temporal-data/`
 
 项目已经提供 `.gitignore`，如果用 Git 迁移代码，通常只需要：
 
@@ -171,7 +171,7 @@ python -m venv .venv
   --temporal-host 127.0.0.1 `
   --temporal-port 7233 `
   --temporal-ui-port 8233 `
-  --temporal-db-file D:\dev\MAOS\temporal-data\temporal.db
+  --temporal-db-file temporal-data/temporal.db
 ```
 
 ## 8. 使用外部 Temporal Server
