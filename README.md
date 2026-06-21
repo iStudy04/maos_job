@@ -11,7 +11,6 @@ polling of a real Multica-backed Agent Service.
 ## Run
 
 ```powershell
-cd D:\dev\MAOS\temporal_execution_core
 .\.venv\Scripts\python.exe run_workflow.py
 ```
 
@@ -27,7 +26,6 @@ Start the sandbox service first, then submit a graph through its API from
 another terminal:
 
 ```powershell
-cd D:\dev\MAOS\temporal_execution_core
 .\.venv\Scripts\python.exe run_dag.py examples\order_processing.json
 .\.venv\Scripts\python.exe run_dag.py examples\content_pipeline.json
 .\.venv\Scripts\python.exe run_dag.py examples\control_flow_review_loop.json
@@ -36,7 +34,6 @@ cd D:\dev\MAOS\temporal_execution_core
 ## Visualize a JSON Control-Flow Graph
 
 ```powershell
-cd D:\dev\MAOS\temporal_execution_core
 .\.venv\Scripts\python.exe visualize_execution.py examples\order_processing.json
 .\.venv\Scripts\python.exe visualize_execution.py examples\content_pipeline.json
 ```
@@ -46,7 +43,6 @@ If no JSON file is provided, the visualizer uses `examples/order_processing.json
 ## Run the persistent execution sandbox microservice
 
 ```powershell
-cd D:\dev\MAOS\temporal_execution_core
 .\.venv\Scripts\python.exe sandbox_service.py
 ```
 
@@ -78,7 +74,6 @@ The Multica Agent Service facade now lives inside this repository. Start it
 from this project when real Multica nodes are needed:
 
 ```powershell
-cd D:\dev\MAOS\temporal_execution_core
 .\.venv\Scripts\python.exe -m uvicorn services.agent_service.main:app --host 127.0.0.1 --port 8091
 ```
 
@@ -207,11 +202,7 @@ turns that callback into a Temporal signal for the waiting workflow.
 
 ## Agent execution with A2A data transfer
 
-Google's A2A protocol repository is checked out at:
-
-```text
-D:\dev\MAOS\A2A
-```
+Google's A2A protocol repository is checked out locally as a sibling directory.
 
 Each activity node is modeled as one local Agent invocation. A2A is used for
 data transfer between dependent or control-flow-linked Agent nodes. The local adapter in
